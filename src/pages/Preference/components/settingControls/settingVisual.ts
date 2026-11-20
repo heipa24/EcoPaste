@@ -70,6 +70,7 @@ const SETTING_ICON_MAP: Record<string, string> = {
   "source.excludedApps": "i-lucide:shield-ban",
   "updates.autoCheck": "i-lucide:refresh-cw",
   "updates.beta": "i-lucide:flask-conical",
+  "updates.checkNow": "i-lucide:search-check",
   "updates.frequency": "i-lucide:calendar-sync",
   "updates.nightly": "i-lucide:moon",
   "window.idleDestroySeconds": "i-lucide:timer-reset",

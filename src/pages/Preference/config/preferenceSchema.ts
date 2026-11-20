@@ -868,6 +868,11 @@ export const preferenceTabs: PreferenceTab[] = [
               return settings.update.includeNightly;
             },
           },
+          {
+            control: { type: "action" },
+            id: "updates.checkNow",
+            keywords: ["update", "check", "now", "version", "beta", "nightly"],
+          },
         ],
       },
     ],

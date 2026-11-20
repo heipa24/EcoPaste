@@ -567,6 +567,11 @@
           "description": "Receive beta test versions when checking for updates.",
           "title": "Receive Beta Updates"
         },
+        "checkNow": {
+          "controlLabel": "Check",
+          "description": "Run a one-time check using the beta and nightly settings above.",
+          "title": "Check for Updates Now"
+        },
         "frequency": {
           "description": "Set how often EcoPaste checks for updates.",
           "options": {
@@ -681,5 +686,13 @@
     "reset": "Reset to default directory",
     "resetConfirmContent": "EcoPaste will move the current history database, settings, and resource cache back to the default data directory, then delete the current custom data directory after migration succeeds.",
     "resetConfirmTitle": "Reset Data Directory"
+  },
+  "updates": {
+    "result": {
+      "available": "EcoPaste {{version}} is available. You are using {{currentVersion}}.",
+      "availableTitle": "Update Available",
+      "latest": "EcoPaste is up to date ({{currentVersion}}).",
+      "view": "View Details"
+    }
   }
 }

@@ -567,6 +567,11 @@
           "description": "检查更新时同时接收测试版。",
           "title": "接收测试版更新"
         },
+        "checkNow": {
+          "controlLabel": "检查",
+          "description": "按上方测试版和每日构建设置，立即检查一次新版本。",
+          "title": "立即检查更新"
+        },
         "frequency": {
           "description": "设置自动检查更新的时间间隔。",
           "options": {
@@ -681,5 +686,13 @@
     "reset": "还原默认目录",
     "resetConfirmContent": "将把当前历史数据库、设置文件和资源缓存迁回默认数据目录，并在迁移成功后删除当前自定义数据目录。",
     "resetConfirmTitle": "还原默认数据目录"
+  },
+  "updates": {
+    "result": {
+      "available": "发现新版本 {{version}}，当前版本 {{currentVersion}}。",
+      "availableTitle": "发现新版本",
+      "latest": "当前已是最新版本 {{currentVersion}}。",
+      "view": "查看详情"
+    }
   }
 }

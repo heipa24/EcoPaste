@@ -11,6 +11,7 @@ import {
   type ChangeStorageLocationResult,
   type CleanCacheResult,
   changeStorageLocation,
+  checkForUpdates,
   cleanResourceCache,
   type ExportHistoryBackupResult,
   getWindowLifecycleSnapshot,
@@ -31,7 +32,7 @@ import { GITHUB_URL } from "@/constants/urls";
 import { WINDOW_LABEL } from "@/constants/windows";
 import { resetSettings } from "@/stores/settings";
 import type { ClipboardGroupRecord } from "@/types/clipboard";
-import { getModalApi } from "@/utils/feedback";
+import { getMessageApi, getModalApi } from "@/utils/feedback";
 import { log } from "@/utils/log";
 import type { PreferenceSetting } from "../../types/preferences";
 import { translatePreferenceControlLabel } from "../../utils/preferenceI18n";
@@ -50,6 +51,7 @@ const IMPORT_BACKUP_SETTING_ID = "backup.importHistory";
 const LOG_DIRECTORY_SETTING_ID = "localData.logDirectory";
 const REOPEN_ONBOARDING_SETTING_ID = "control.reopenOnboarding";
 const RESET_PREFERENCES_SETTING_ID = "diagnostics.resetPreferences";
+const UPDATE_CHECK_NOW_SETTING_ID = "updates.checkNow";
 const WINDOW_LIFECYCLE_SETTING_ID = "diagnostics.windowLifecycle";
 const WINDOW_LIFECYCLE_I18N_PREFIX =
   "schema.settings.diagnostics.windowLifecycle";
@@ -142,6 +144,46 @@ const ActionControl: FC<ActionControlProps> = (props) => {
     try {
       const result = await runWithKeepalive("clean-cache", cleanResourceCache);
       markActionComplete(result);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  /**
+   * 手动检查一次更新；渠道范围由 Rust 按 `update.includeBeta` / `includeNightly` 决定。
+   */
+  const checkUpdatesNow = async () => {
+    setLoading(true);
+    try {
+      const status = await runWithKeepalive(
+        "check-updates-now",
+        checkForUpdates,
+      );
+
+      if (!status.update) {
+        getMessageApi().success(
+          t("preferences:updates.result.latest", {
+            currentVersion: status.currentVersion,
+          }),
+        );
+        return;
+      }
+
+      getModalApi().confirm({
+        cancelText: t("common:actions.cancel"),
+        centered: true,
+        content: t("preferences:updates.result.available", {
+          currentVersion: status.currentVersion,
+          version: status.update.version,
+        }),
+        okText: t("preferences:updates.result.view"),
+        onOk: () => {
+          return runWithKeepalive("open-update-window", openUpdateWindow);
+        },
+        title: t("preferences:updates.result.availableTitle"),
+      });
+    } catch (error) {
+      log.warn("check for updates failed", error);
     } finally {
       setLoading(false);
     }
@@ -324,6 +366,11 @@ const ActionControl: FC<ActionControlProps> = (props) => {
     if (setting.id === ABOUT_CHECK_UPDATES_SETTING_ID) {
       await runWithKeepalive("open-update-window", openUpdateWindow);
       markActionComplete();
+      return;
+    }
+
+    if (setting.id === UPDATE_CHECK_NOW_SETTING_ID) {
+      await checkUpdatesNow();
       return;
     }
 
