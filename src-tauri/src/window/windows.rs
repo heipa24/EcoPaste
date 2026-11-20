@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use tauri::AppHandle;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowLongW, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
-    SetForegroundWindow, GWL_EXSTYLE, WS_EX_NOACTIVATE,
+    GetForegroundWindow, GetGUIThreadInfo, GetWindowLongW, GetWindowThreadProcessId, IsWindow,
+    IsWindowVisible, SetForegroundWindow, GUITHREADINFO, GWL_EXSTYLE, WS_EX_NOACTIVATE,
 };
 
 use super::{get_window, CLIPBOARD_WINDOW_LABEL};
@@ -23,6 +23,8 @@ static PASTE_SESSION: LazyLock<Mutex<PasteSession>> =
     LazyLock::new(|| Mutex::new(PasteSession::default()));
 const PASTE_HANDOFF_TIMEOUT: Duration = Duration::from_secs(1);
 const PASTE_READINESS_POLL: Duration = Duration::from_millis(10);
+const PASTE_SETTLE: Duration = Duration::from_millis(20);
+const PASTE_FOCUS_GRACE: Duration = Duration::from_millis(400);
 
 pub fn show_window(app_handle: &AppHandle, label: &str) -> Result<()> {
     let window = get_window(app_handle, label)?;
@@ -182,6 +184,25 @@ fn is_live_target(target: WindowTarget) -> bool {
     paste_target::is_valid_target(target, window_owner(HWND(target.hwnd)), std::process::id())
 }
 
+/// Foreground is not enough: the destination can be active while its child control has not
+/// received keyboard focus yet, and SendInput would then land on a window that drops it.
+fn focused_window_owner() -> Option<u32> {
+    let foreground = unsafe { GetForegroundWindow() };
+    if foreground.0 == 0 {
+        return None;
+    }
+    let thread_id = unsafe { GetWindowThreadProcessId(foreground, None) };
+    if thread_id == 0 {
+        return None;
+    }
+
+    let mut info = unsafe { std::mem::zeroed::<GUITHREADINFO>() };
+    info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+    unsafe { GetGUIThreadInfo(thread_id, &mut info) }.ok()?;
+
+    window_owner(info.hwndFocus)
+}
+
 /// Await window-manager execution; successful dispatch alone does not acknowledge focus changes.
 async fn on_main_thread<T: Send + 'static>(
     app_handle: &AppHandle,
@@ -238,8 +259,13 @@ pub async fn paste_to_external_application(app_handle: &AppHandle, pinned: bool)
     .await?;
 
     let deadline = Instant::now() + PASTE_HANDOFF_TIMEOUT;
+    // Focus normally arrives within a frame of the activation; this is only a safety net for
+    // hosts that keep keyboard focus on a window outside the captured process.
+    let mut focus_wait: Option<Instant> = None;
     loop {
-        let posted = on_main_thread(app_handle, move |handle| {
+        let allow_unfocused = focus_wait.is_some_and(|at| at.elapsed() >= PASTE_FOCUS_GRACE);
+        // 2 = injected, 1 = foreground ready but focus missing, 0 = not ready
+        let status = on_main_thread(app_handle, move |handle| {
             if PASTE_SESSION
                 .lock()
                 .unwrap_or_else(|err| err.into_inner())
@@ -262,23 +288,48 @@ pub async fn paste_to_external_application(app_handle: &AppHandle, pinned: bool)
                 & WS_EX_NOACTIVATE.0
                 != 0;
             let foreground = external_window(unsafe { GetForegroundWindow() });
+            let foreground_ok = foreground == Some(target);
+            let focus_owned = focused_window_owner() == Some(target.process_id);
+            let focused = allow_unfocused || focus_owned;
+
             if !paste_target::ready_to_paste(
                 is_live_target(target),
-                foreground == Some(target),
+                foreground_ok,
+                focused,
                 nonfocusable,
                 unsafe { IsWindowVisible(clipboard_hwnd).as_bool() },
                 pinned,
             ) {
-                return Ok(false);
+                return Ok(if foreground_ok && !focus_owned { 1 } else { 0 });
             }
+
+            if !focus_owned {
+                log::debug!("paste destination never owned keyboard focus; injecting anyway");
+            }
+
+            // A freshly activated window can still be moving focus; verify once more after a
+            // short settle instead of injecting into a half-ready destination.
+            std::thread::sleep(PASTE_SETTLE);
+            if external_window(unsafe { GetForegroundWindow() }) != Some(target) {
+                return Ok(1);
+            }
+
             // Existing SendInput validates all four events; a UIPI denial remains an error.
             crate::keystroke::simulate_paste()?;
-            Ok(true)
+            Ok(2)
         })
         .await?;
-        if posted {
-            return Ok(());
+
+        match status {
+            2 => return Ok(()),
+            1 => {
+                if focus_wait.is_none() {
+                    focus_wait = Some(Instant::now());
+                }
+            }
+            _ => focus_wait = None,
         }
+
         if Instant::now() >= deadline {
             return Err(
                 anyhow::anyhow!("paste destination did not acquire foreground focus").into(),

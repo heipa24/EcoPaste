@@ -24,15 +24,17 @@ pub(super) fn select_target(
         .or_else(|| origin.filter(|target| valid(*target)))
 }
 
-/// Do not inject until focusability reset and optional hiding have actually reached the native window.
+/// Do not inject until focusability reset and optional hiding have actually reached the native
+/// window, and the destination's own control owns keyboard focus.
 pub(super) fn ready_to_paste(
     live: bool,
     foreground: bool,
+    focused: bool,
     nonfocusable: bool,
     visible: bool,
     pinned: bool,
 ) -> bool {
-    live && foreground && nonfocusable && (pinned || !visible)
+    live && foreground && focused && nonfocusable && (pinned || !visible)
 }
 
 #[derive(Default)]
@@ -139,11 +141,13 @@ mod tests {
 
     #[test]
     fn dispatch_requires_verified_destination_and_finished_window_reset() {
-        assert!(!ready_to_paste(false, true, true, false, false));
-        assert!(!ready_to_paste(true, false, true, false, false));
-        assert!(!ready_to_paste(true, true, false, true, true));
-        assert!(!ready_to_paste(true, true, true, true, false));
-        assert!(ready_to_paste(true, true, true, true, true));
-        assert!(ready_to_paste(true, true, true, false, false));
+        assert!(!ready_to_paste(false, true, true, true, false, false));
+        assert!(!ready_to_paste(true, false, true, true, false, false));
+        // Foreground alone is not enough: the destination's control must own keyboard focus.
+        assert!(!ready_to_paste(true, true, false, true, false, false));
+        assert!(!ready_to_paste(true, true, true, false, true, true));
+        assert!(!ready_to_paste(true, true, true, true, true, false));
+        assert!(ready_to_paste(true, true, true, true, true, true));
+        assert!(ready_to_paste(true, true, true, true, false, false));
     }
 }
