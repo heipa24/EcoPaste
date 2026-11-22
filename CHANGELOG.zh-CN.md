@@ -1,5 +1,22 @@
 # 更新日志
 
+## [1.1.1-beta.1](https://github.com/EcoPasteHub/EcoPaste/compare/v1.1.1-nightly.20260813.1...v1.1.1-beta.1) (2026-11-22)
+
+### ✨ 新功能
+
+* 更新设置新增立即检查更新 ([d7fb094](https://github.com/EcoPasteHub/EcoPaste/commit/d7fb09461819a92f34deec82712945dc927085d6))
+
+### 🐛 问题修复
+
+* 粘贴交接在目标控件取得键盘焦点后才注入按键 ([7dcb393](https://github.com/EcoPasteHub/EcoPaste/commit/7dcb393184eae41578d276953c8071d9d03121cd))
+* 接入上游 #1441 粘贴交接与图片写回去重 ([3457a79](https://github.com/EcoPasteHub/EcoPaste/commit/3457a79de0132745db5d77445a0b349d24cf18bb))
+* 粘贴 Office/WPS 文本不再被识别为图片 ([cd70bf1](https://github.com/EcoPasteHub/EcoPaste/commit/cd70bf155b7540c0454e91ccc957d0506694b2f5))
+* 管理员自启与自启动对齐 ([23646e9](https://github.com/EcoPasteHub/EcoPaste/commit/23646e960fdd3a24fc8b26478d7e256b6d61dee5))
+
+### ⚡️ 性能优化
+
+* 剪贴板列表排序改为内存索引，不再全表扫描 ([9f1587d](https://github.com/EcoPasteHub/EcoPaste/commit/9f1587d5b784aa5cf8f63b7c11a89344cb05f237))
+
 ## [1.1.0](https://github.com/EcoPasteHub/EcoPaste/compare/v1.0.0...v1.1.0) (2026-07-22)
 
 ### ✨ 新功能

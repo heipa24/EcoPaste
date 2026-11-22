@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.1.1-beta.1](https://github.com/EcoPasteHub/EcoPaste/compare/v1.1.1-nightly.20260813.1...v1.1.1-beta.1) (2026-11-22)
+
+### ✨ Features
+
+* add check-for-updates action in update settings ([d7fb094](https://github.com/EcoPasteHub/EcoPaste/commit/d7fb09461819a92f34deec82712945dc927085d6))
+
+### 🐛 Bug Fixes
+
+* inject paste keystrokes only after the target control gains focus ([7dcb393](https://github.com/EcoPasteHub/EcoPaste/commit/7dcb393184eae41578d276953c8071d9d03121cd))
+* adopt upstream paste handoff and image write-back deduplication ([3457a79](https://github.com/EcoPasteHub/EcoPaste/commit/3457a79de0132745db5d77445a0b349d24cf18bb))
+* stop treating Office/WPS text as images ([cd70bf1](https://github.com/EcoPasteHub/EcoPaste/commit/cd70bf155b7540c0454e91ccc957d0506694b2f5))
+* align administrator autostart with login autostart ([23646e9](https://github.com/EcoPasteHub/EcoPaste/commit/23646e960fdd3a24fc8b26478d7e256b6d61dee5))
+
+### ⚡️ Performance
+
+* keep clipboard list ordering in a memory index ([9f1587d](https://github.com/EcoPasteHub/EcoPaste/commit/9f1587d5b784aa5cf8f63b7c11a89344cb05f237))
+
 ## [1.1.0](https://github.com/EcoPasteHub/EcoPaste/compare/v1.0.0...v1.1.0) (2026-07-22)
 
 ### ✨ Features
