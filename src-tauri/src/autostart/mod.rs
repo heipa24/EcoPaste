@@ -19,7 +19,7 @@ use macos::PlatformAutostart;
 #[cfg(target_os = "windows")]
 use windows::PlatformAutostart;
 
-pub(super) const AUTO_LAUNCH_ARG: &str = "--auto-launch";
+pub(crate) const AUTO_LAUNCH_ARG: &str = "--auto-launch";
 
 pub struct AutostartManager {
     platform: PlatformAutostart,
@@ -47,11 +47,14 @@ pub fn is_enabled(app: &AppHandle) -> Result<bool> {
         .snapshot()
         .general
         .run_as_admin
+        && crate::admin::is_scheduled_task_ready()
     {
-        return Ok(crate::admin::is_scheduled_task_ready());
+        return Ok(true);
     }
 
     let manager = app.state::<AutostartManager>();
+    // 任务未就绪时自启由 Run 项兜底承载（见 `set_enabled` 的回退分支），读状态
+    // 必须对齐这一语义，否则已生效的兜底自启会被误报为关闭。
     manager.platform.is_enabled()
 }
 

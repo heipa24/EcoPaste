@@ -416,10 +416,18 @@ task. Keep this Rust-owned; React only toggles `general.autoStart`.
   versions.
 - Registry cleanup cannot prevent two legacy Run entries from racing before the
   primary instance finishes setup. The single-instance callback must ignore a
-  secondary process whose arguments contain `--auto-launch`; it must not show
-  the preference window for that process.
-- A regular second launch without `--auto-launch` remains an explicit user
-  action and opens the default foreground window.
+  secondary process whose arguments contain `--auto-launch` or the
+  scheduled-task silent marker; it must not show the preference window for that
+  process.
+- A regular second launch without those markers remains an explicit user action
+  and opens the default foreground window, including a launch that the user
+  triggered and that was relaunched through UAC (`--ecopaste-admin-restarted`
+  alone must not suppress the window).
+- Auto-elevation is first-instance-only. When the `single_instance` hidden
+  window (`{identifier}-sic` / `{identifier}-siw`) already exists, the new
+  process must not self-elevate: it only forwards argv, and relaunching through
+  the task would replace the original arguments with the task's fixed action and
+  turn an explicit user relaunch into a silent logon start.
 - When enabling autostart and an HKLM Run value already exists, Rust first tries
   to delete HKLM. If access is denied, Rust deletes HKCU and keeps HKLM as the
   only effective startup entry instead of creating a duplicate.
@@ -429,9 +437,28 @@ task. Keep this Rust-owned; React only toggles `general.autoStart`.
   Windows can still start the app.
 - Remove matching `StartupApproved\Run` shadow values best-effort when deleting
   Run values so Task Manager and Autoruns do not keep stale EcoPaste rows.
-- `admin::sync_scheduled_task` owns the `EcoPasteAdmin` task for administrator
-  relaunch support. Do not use that task as a second normal autostart path
-  without redesigning the interaction with `general.auto_start`.
+- `admin::sync_scheduled_task(configured, auto_start)` owns the single
+  `EcoPasteAdmin` task. It exists only while `general.runAsAdmin` and
+  `general.autoStart` are both true; the `ONLOGON` trigger makes it the elevated
+  startup entry, and the current-user Run value is disabled while the task is
+  ready so login starts exactly one process. Do not add a second autostart
+  path without revisiting `general.auto_start` and this rule together.
+- Task readiness requires `<XML ONE>` output that references the current
+  executable, contains a `<LogonTrigger`, carries the scheduled-task silent
+  marker, and has no `<Enabled>false</Enabled>`. Disabled tasks must not be
+  reported ready, and a task whose action only has the restart marker was
+  created by an older version: it must be rebuilt on the next elevated start,
+  otherwise the logon instance keeps being treated as a user relaunch.
+- `schtasks /Create` inherits the Task Scheduler default power policy (start on
+  AC only, stop on battery, 72-hour runtime limit). Task Scheduler omits
+  entries equal to their defaults in exported XML, so a freshly created task
+  typically has no `<ExecutionTimeLimit>` at all (the effective value is
+  `PT72H`). After creating the task, Rust re-registers the system-exported XML
+  with `DisallowStartIfOnBatteries=false`, `StopIfGoingOnBatteries=false`, and
+  `ExecutionTimeLimit=PT0S`, inserting any of the three entries the export
+  omitted; a ready task from an older install is aligned the same way during
+  elevated startup. Rewriting only the entries that happen to be present would
+  leave the defaults in place and is not acceptable.
 
 ### 4. Validation & Error Matrix
 
@@ -444,10 +471,12 @@ task. Keep this Rust-owned; React only toggles `general.autoStart`.
   frontend should not persist `general.autoStart=false`.
 - Startup sync failure after settings load -> log warning and continue app
   startup.
-- Secondary instance with `--auto-launch` -> return from the single-instance
-  callback without showing a window.
-- Secondary instance without `--auto-launch` -> show the default foreground
-  window.
+- Secondary instance with `--auto-launch` or the scheduled-task silent marker ->
+  return from the single-instance callback without showing a window.
+- Secondary instance without those markers (only the restart marker, or none)
+  -> show the default foreground window.
+- Secondary instance while the single-instance window already exists -> no
+  self-elevation; the callback classifies the original arguments.
 
 ### 5. Good/Base/Bad Cases
 
@@ -467,7 +496,8 @@ task. Keep this Rust-owned; React only toggles `general.autoStart`.
 
 ### 6. Tests Required
 
-- Backend: `cargo check`, `cargo clippy -- -D warnings`, and `cargo test`.
+- Backend: `cargo check`, `cargo clippy --all-targets --all-features` with
+  `-D warnings`, and `cargo test`.
 - Unit tests: `is_autostart_launch` returns true when `--auto-launch` is present
   and false for a regular executable-only argument list.
 - Windows validation: enable autostart as normal user and elevated user, inspect
@@ -475,9 +505,12 @@ task. Keep this Rust-owned; React only toggles `general.autoStart`.
   remains.
 - Upgrade validation: seed both HKCU and HKLM `...\Run\EcoPaste` values, launch
   EcoPaste once, and verify duplicate cleanup or single-entry fallback.
-- Administrator validation: with `general.runAsAdmin=true`, confirm
-  `EcoPasteAdmin` remains a relaunch helper and does not combine with duplicate
-  Run entries to start multiple processes at login.
+- Administrator validation: with `general.runAsAdmin=true` and
+  `general.autoStart=true`, confirm login starts exactly one elevated process
+  without a UAC prompt, that `EcoPasteAdmin` is the only startup entry, and that
+  its settings allow starting on battery with no runtime limit.
+- Switching either administrator or autostart intent off must remove the task
+  and restore the Run entry.
 
 ### 7. Wrong vs Correct
 
@@ -513,7 +546,7 @@ if backup::backup_path_from_args(&argv).is_none() {
 Correct:
 
 ```rust
-if autostart::is_autostart_launch(&argv) {
+if autostart::is_autostart_launch(&argv) || admin::is_task_launch(&argv) {
     return;
 }
 show_default_foreground_window(app_handle)?;
@@ -541,8 +574,14 @@ not a frontend-only permission prompt.
   - `AdminLaunchStatus.configured: bool`
   - `AdminLaunchStatus.runningAsAdmin: bool`
   - `AdminLaunchStatus.taskReady: bool`
-- Internal restart marker:
+- Internal restart marker (also written by user-triggered UAC relaunches, so it
+  must not be used to infer the launch source):
   - `--ecopaste-admin-restarted`
+- Scheduled-task silent marker (written only by the task action):
+  - `--ecopaste-admin-task`
+- Scheduled task:
+  - name `EcoPasteAdmin`, trigger `ONLOGON`, run level `HIGHEST`,
+  - action `"<current exe>" --ecopaste-admin-restarted --ecopaste-admin-task`.
 
 ### 3. Contracts
 
@@ -551,16 +590,25 @@ not a frontend-only permission prompt.
 - Windows elevation detection uses `OpenProcessToken` and
   `GetTokenInformation(TokenElevation)`.
 - Release startup calls the admin auto-elevation check before normal Tauri setup
-  initializes windows, tray, database, clipboard watcher, or hooks.
+  initializes windows, tray, database, clipboard watcher, or hooks. That check
+  first looks for the `single_instance` hidden window and skips elevation when
+  another primary instance is already registered: the new process is only an
+  argv forwarder and must keep its original arguments.
 - If `runAsAdmin=true` and the process is already elevated, Rust best-effort
-  syncs the highest-privilege scheduled task and continues startup.
-- If `runAsAdmin=true` and the process is not elevated, Rust tries to launch an
-  elevated process and exits the unelevated process only after launch succeeds.
-- Relaunch prefers a valid scheduled task only when current arguments are safe
-  for the static task action, meaning no external arguments beyond the internal
-  restart marker. Dynamic arguments such as file-open backup paths or
-  `--auto-launch` fall back to `ShellExecuteW` with the `runas` verb so they can
-  be preserved.
+  syncs the highest-privilege scheduled task (including its power policy) and
+  continues startup.
+- If `runAsAdmin=true`, the process is not elevated, and no primary instance is
+  registered, Rust tries to launch an elevated process and exits the unelevated
+  process only after launch succeeds.
+- Relaunch prefers the valid scheduled task when the current arguments are no
+  more than the internal markers plus `--auto-launch`; any other argument
+  (file-open backup path, unknown flag) falls back to `ShellExecuteW` with the
+  `runas` verb so the original arguments reach the elevated instance. Routing an
+  autostart launch through the task loses that provenance flag, which only feeds
+  the single-instance "do not show a window" rule; the task action carries the
+  silent marker, so the suppression does not depend on it. Because elevation is
+  first-instance-only, a user relaunch that reaches the callback never carries
+  the task marker in the first place.
 - React renders `AdminLaunchStatus` and sends user intent through command
   wrappers. It must not call Windows APIs or infer token elevation itself.
 
@@ -570,9 +618,18 @@ not a frontend-only permission prompt.
 - UAC cancelled or elevated launch fails -> command error
   `administrator permission request was cancelled or failed`; current process
   remains open.
-- Scheduled task path mismatch -> task is not considered ready; fallback to UAC.
-- `set_run_as_admin(false)` while elevated -> Rust deletes the scheduled task
-  best-effort after settings update.
+- Scheduled task path mismatch, missing `<LogonTrigger`, missing
+  scheduled-task silent marker, or an `<Enabled>false</Enabled>` task -> task is
+  not considered ready; fallback to UAC and recreate it on the next elevated
+  start.
+- Task power-policy rewrite failure -> log a warning, keep the created task, and
+  continue; the task still works while on AC power.
+- Task XML with a self-closing `<Settings/>` -> expand the block before inserting
+  the three values, so the rewrite still lands.
+- Task XML without any `<Settings>` block -> the rewrite fails loudly (logged
+  warning, task keeps Task Scheduler defaults) instead of returning success.
+- `set_run_as_admin(false)` or `autoStart=false` while elevated -> Rust deletes
+  the scheduled task best-effort after settings update.
 - Early settings or storage manifest read failure -> auto-elevation is skipped
   and normal startup continues.
 
@@ -591,13 +648,28 @@ not a frontend-only permission prompt.
 
 - Backend: unit-test Windows command-line quoting for scheduled task / UAC
   arguments.
-- Backend: `cargo clippy -- -D warnings` must pass on Windows-specific code.
+- Backend: unit-test the argument whitelist (empty, restart marker,
+  scheduled-task silent marker, `--auto-launch`, their combination accepted;
+  backup paths and unknown flags rejected).
+- Backend: unit-test that the single-instance suppression distinguishes the
+  scheduled-task silent marker from a user-triggered `--ecopaste-admin-restarted`
+  relaunch.
+- Backend: unit-test task XML validation (missing trigger, missing marker,
+  legacy action without the silent marker, wrong executable, disabled task or
+  trigger rejected) and the power-policy rewrite (three values replaced or
+  inserted when the real export omits them, a self-closing `<Settings/>`
+  expanded, action and non-ASCII install path preserved, already-relaxed XML
+  left untouched).
+- Backend: `cargo clippy --all-targets --all-features -- -D warnings` must pass;
+  CI runs this command, so test-only code counts.
 - Backend: `cargo test` must include settings default coverage for
   `general.run_as_admin`.
 - Frontend: `pnpm tsc` must cover `AdminLaunchStatus` and the mirrored
   `runAsAdmin` setting.
 - Manual Windows validation is required for UAC approval/cancel and scheduled
-  task launch behavior.
+  task launch behavior, including: with `runAsAdmin=true` and a ready task,
+  double-click EcoPaste while it is already running and confirm preferences
+  open without a UAC prompt.
 
 ### 7. Wrong vs Correct
 

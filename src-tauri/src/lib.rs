@@ -23,7 +23,8 @@ use tauri::{Manager, WindowEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    admin::handle_startup_auto_elevation();
+    let context = tauri::generate_context!();
+    admin::handle_startup_auto_elevation(context.config().identifier.as_str());
 
     // Webview target 把日志回灌到前端 devtools console，只在 dev 启用；
     // 生产环境只落 LogDir 文件；Stdout 仅在 debug 启用，避免 Windows Release stdout 缓冲区阻塞，也避免向用户的 webview console 喷日志。
@@ -63,8 +64,10 @@ pub fn run() {
                 }
 
                 // 登录时历史遗留的多个启动项可能并发拉起实例。第二实例只负责退出，
-                // 不应按用户手动重复打开处理，否则会意外显示偏好设置窗口。
-                if autostart::is_autostart_launch(&argv) {
+                // 不应按用户手动重复打开处理，否则会意外显示偏好设置窗口。任务静默
+                // 标记只会出现在登录自启 / 并发启动的进程里：已有主实例时新进程不再
+                // 自我提权，用户主动重复打开会带着原始参数直接走到这里。
+                if autostart::is_autostart_launch(&argv) || admin::is_task_launch(&argv) {
                     return;
                 }
 
@@ -279,7 +282,7 @@ pub fn run() {
                 }
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while running tauri application")
         .run(|app_handle, event| {
             // macOS 冷启动文件关联：`RunEvent::Ready` 早于系统投递的 `Opened`（多数情况），
