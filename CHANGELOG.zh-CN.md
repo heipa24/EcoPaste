@@ -1,5 +1,11 @@
 # 更新日志
 
+## [1.1.1-beta.2](https://github.com/EcoPasteHub/EcoPaste/compare/v1.1.1-beta.1...v1.1.1-beta.2) (2026-11-24)
+
+### 🐛 问题修复
+
+* 放宽管理员任务电源策略并标记任务拉起的静默启动 ([8d033ff](https://github.com/EcoPasteHub/EcoPaste/commit/8d033ffa743429625509dda3833602ca567d0dd0))
+
 ## [1.1.1-beta.1](https://github.com/EcoPasteHub/EcoPaste/compare/v1.1.1-nightly.20260813.1...v1.1.1-beta.1) (2026-11-22)
 
 ### ✨ 新功能
