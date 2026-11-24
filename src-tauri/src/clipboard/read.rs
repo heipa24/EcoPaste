@@ -5,11 +5,15 @@
 //!
 //! 图片读取走「PNG 直通优先」：源本身是 PNG 时直取原始字节、从头部解析尺寸（零解码/编码）；
 //! 仅当源是 TIFF/DIB 等非 PNG 时才回退到库的解码 + 重编码 PNG。
+//!
+//! 若剪贴板同时带位图与「单张图片文件路径」，会给 [`ImagePayload::source_path`] 赋值，
+//! 由 ingest 决定改为引用该文件、不落盘副本；纯位图与多文件场景保持原行为。
 
 use clipboard_rs::common::RustImage;
 use clipboard_rs::{Clipboard, ClipboardContext, ContentFormat};
 
 use super::payload::{ClipboardPayload, ImagePayload, TextPayload};
+use super::storage::is_referenceable_image_path;
 use crate::core::{AppError, Result};
 use crate::settings::{Capture, CaptureKind};
 
@@ -59,6 +63,33 @@ impl ClipboardReader {
             match kind {
                 CaptureKind::Files => {
                     if let Some(files) = self.read_files()? {
+                        // 位图与单张图片文件同时存在时优先记为 image 条目并引用该路径：
+                        // 用户复制一张本地图片，不再为此在应用数据目录留一份副本。
+                        if capture.image
+                            && self.ctx.has(ContentFormat::Image)
+                            && files.len() == 1
+                            && is_referenceable_image_path(&files[0])
+                        {
+                            match self.read_image() {
+                                Ok(Some(mut image)) => {
+                                    // 图片超限时保留 files 条目，避免整条复制因图片上限被丢弃。
+                                    let over_limit = capture
+                                        .max_image_bytes()
+                                        .is_some_and(|limit| image.bytes.len() as u64 > limit);
+                                    if !over_limit {
+                                        image.source_path = Some(files[0].clone());
+                                        return Ok(Some(ClipboardPayload::Image(image)));
+                                    }
+                                }
+                                Ok(None) => {}
+                                Err(err) => {
+                                    log::warn!(
+                                        "clipboard reader: read image for file reference failed: {err}"
+                                    );
+                                }
+                            }
+                        }
+
                         return Ok(Some(ClipboardPayload::Files(files)));
                     }
                 }
@@ -74,7 +105,13 @@ impl ClipboardReader {
                             continue;
                         }
 
-                        if let Some(image) = self.read_image()? {
+                        if let Some(mut image) = self.read_image()? {
+                            // 文件表示里只有一张可解码的图片文件时，附带路径供下游引用；
+                            // 不受 files 采集开关限制——该开关只决定是否生成 files 条目。
+                            if let Some(path) = self.single_referenceable_image_file()? {
+                                image.source_path = Some(path);
+                            }
+
                             return Ok(Some(ClipboardPayload::Image(image)));
                         }
                     }
@@ -119,6 +156,27 @@ impl ClipboardReader {
         Ok(Some(files))
     }
 
+    /// 读取文件表示中的「单张可引用图片文件」路径。
+    /// 空串过滤后必须恰好一条、且扩展名在可解码白名单内；否则返回 `None`。
+    fn single_referenceable_image_file(&self) -> Result<Option<String>> {
+        if !self.ctx.has(ContentFormat::Files) {
+            return Ok(None);
+        }
+
+        let files: Vec<String> = self
+            .ctx
+            .get_files()
+            .map_err(clip_err)?
+            .into_iter()
+            .filter(|path| !path.is_empty())
+            .collect();
+        if files.len() != 1 || !is_referenceable_image_path(&files[0]) {
+            return Ok(None);
+        }
+
+        Ok(files.into_iter().next())
+    }
+
     /// 读取剪贴板中的文本族表示，包含纯文本、HTML 和 RTF。
     fn read_text_payload(&self) -> Result<Option<TextPayload>> {
         let has_text = self.ctx.has(ContentFormat::Text);
@@ -157,6 +215,7 @@ impl ClipboardReader {
                     bytes,
                     width,
                     height,
+                    source_path: None,
                 }));
             }
             // 拿到了 PNG 格式字节但解析不出尺寸（异常/截断）：落到下方回退，由库重新解码。
@@ -177,6 +236,7 @@ impl ClipboardReader {
             bytes,
             width,
             height,
+            source_path: None,
         }))
     }
 }

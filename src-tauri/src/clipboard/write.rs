@@ -19,7 +19,7 @@ use clipboard_rs::common::RustImage;
 use clipboard_rs::{Clipboard, ClipboardContent, ClipboardContext, RustImageData};
 
 use super::guard::WritebackGuard;
-use super::storage::ImageStore;
+use super::storage::{ImageRef, ImageStore};
 use crate::core::{AppError, Result};
 use crate::db::items::content_hash;
 use crate::db::models::{ClipboardItem, ClipboardKind, ClipboardSubKind};
@@ -100,15 +100,18 @@ fn write_image(
     guard: &WritebackGuard,
     item: &ClipboardItem,
 ) -> Result<()> {
-    let path = store.origin_path(&item.content);
+    let image = ImageRef::parse(&item.content);
+    let path = store.image_path(&image);
     let bytes = std::fs::read(&path).map_err(|err| {
         log::error!("read image {path:?} failed: {err}");
         AppError::Clipboard(err.to_string())
     })?;
-    let image = RustImageData::from_bytes(&bytes).map_err(clip_err)?;
+    let image_data = RustImageData::from_bytes(&bytes).map_err(clip_err)?;
 
+    // 像素指纹覆盖 OS 重编码；content_hash 覆盖「写回后剪贴板仍带同一路径」的外部引用。
+    guard.suppress(item.content_hash.clone());
     guard.suppress(super::guard::image_writeback_fingerprint(&bytes)?);
-    ctx.set_image(image).map_err(clip_err)?;
+    ctx.set_image(image_data).map_err(clip_err)?;
     Ok(())
 }
 
@@ -320,6 +323,7 @@ mod tests {
                 bytes: png,
                 width: 48,
                 height: 32,
+                source_path: None,
             })
             .unwrap();
         let item = ClipboardItem {

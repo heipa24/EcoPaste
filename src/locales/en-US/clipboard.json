@@ -59,6 +59,9 @@
     "searchPlaceholder": "Search clipboard...",
     "unpin": "Unpin"
   },
+  "image": {
+    "missing": "Original image is missing"
+  },
   "note": {
     "placeholder": "Add a note for this item...",
     "title": "Edit note"

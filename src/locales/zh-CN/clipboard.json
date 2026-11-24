@@ -59,6 +59,9 @@
     "searchPlaceholder": "搜索剪贴板...",
     "unpin": "取消固定"
   },
+  "image": {
+    "missing": "原图已失效"
+  },
   "note": {
     "placeholder": "为这条记录添加备注...",
     "title": "编辑备注"

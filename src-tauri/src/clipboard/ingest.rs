@@ -6,15 +6,19 @@
 //! - `search_text` 存**纯文本**（HTML 去标签 / RTF 用 OS 提供的 plain 文本），供 FTS 检索与纯文本粘贴；
 //! - 纯文本无富文本时 `sub_kind` 走 url/email/color/path 识别。
 //!
-//! 图片：落盘原图 + 缩略图，`content` 存文件名 `<sha256>.png`，`content_hash` 仍走
-//! [`content_hash(Image, file_name)`]，而 `file_name` 源自 PNG 字节哈希 → 去重对字节敏感。
+//! 图片：剪贴板同时给出单张图片文件路径（且与位图一致）时，`content` 直接存该绝对路径，
+//! 不再向应用数据目录写副本；否则落盘原图，`content` 存文件名。`content_hash` 始终
+//! 走 [`content_hash(Image, content)`]：托管副本按文件名（PNG 字节哈希）去重，
+//! 外部引用按绝对路径去重。
+
+use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 
 use super::detect::detect_text_sub_kind;
-use super::payload::{ClipboardPayload, TextPayload};
+use super::payload::{ClipboardPayload, ImagePayload, TextPayload};
 use super::secrets::contains_secret;
-use super::storage::ImageStore;
+use super::storage::{is_referenceable_image_path, ImageStore};
 use crate::core::Result;
 use crate::db::items::content_hash;
 use crate::db::models::{ClipboardItem, ClipboardKind, ClipboardSubKind, Platform};
@@ -177,6 +181,82 @@ fn exceeds_limit(size: usize, limit: Option<u64>) -> bool {
     limit.is_some_and(|limit| size as u64 > limit)
 }
 
+/// 可引用外部文件的入库信息：绝对路径 + 文件大小 / 宽高（来自文件本身）。
+struct ImageReference {
+    path: PathBuf,
+    width: i64,
+    height: i64,
+    size: i64,
+}
+
+/// 把剪贴板给出的图片路径变成可引用值；任一校验失败都返回 `None`，由调用方回落落盘。
+///
+/// 条件：绝对路径、文件存在、扩展名在可解码白名单内、大小不超图片上限、
+/// 且文件宽高与剪贴板位图一致（避免引用了与用户所见不是同一张图）。
+fn reference_image_source(image: &ImagePayload, capture: &Capture) -> Option<ImageReference> {
+    let raw = image.source_path.as_deref()?;
+    if !is_referenceable_image_path(raw) {
+        return None;
+    }
+
+    let path = normalize_reference_path(raw)?;
+    path.to_str()?;
+
+    let metadata = std::fs::metadata(&path).ok()?;
+    if !metadata.is_file() || exceeds_limit(metadata.len() as usize, capture.max_image_bytes()) {
+        return None;
+    }
+
+    let (width, height) = image_dimensions(&path)?;
+    if width != image.width || height != image.height {
+        return None;
+    }
+
+    Some(ImageReference {
+        path,
+        width: i64::from(width),
+        height: i64::from(height),
+        size: metadata.len() as i64,
+    })
+}
+
+/// 规范化外部图片路径：必须绝对；优先解析软链 / `..`，失败时保留原样。
+fn normalize_reference_path(raw: &str) -> Option<PathBuf> {
+    let path = Path::new(raw);
+    if !path.is_absolute() {
+        return None;
+    }
+
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    Some(strip_verbatim_prefix(canonical))
+}
+
+/// Windows 的 `canonicalize` 会带 `\\?\` 前缀；写进 `content` 前去掉，保持用户可读路径。
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(text) = path.to_str() {
+            if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+                return PathBuf::from(format!(r"\\{rest}"));
+            }
+            if let Some(rest) = text.strip_prefix(r"\\?\") {
+                return PathBuf::from(rest);
+            }
+        }
+    }
+
+    path
+}
+
+/// 只解析文件头读取宽高，不做整图解码；格式由扩展名与魔数共同判定。
+fn image_dimensions(path: &Path) -> Option<(u32, u32)> {
+    let reader = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?;
+    reader.into_dimensions().ok()
+}
+
 /// 使用默认采集开关把载荷转换为待入库记录。
 #[cfg(test)]
 pub fn build_item(store: &ImageStore, payload: &ClipboardPayload) -> Result<Option<ClipboardItem>> {
@@ -270,18 +350,32 @@ pub fn build_item_with_settings(
                 return Ok(None);
             }
 
-            let stored = store.store(image)?;
-            Some(Draft {
-                kind: ClipboardKind::Image,
-                sub_kind: None,
-                content: stored.file_name,
-                search_text: None,
-                summary: None,
-                file_types: None,
-                width: Some(stored.width),
-                height: Some(stored.height),
-                size: Some(stored.size),
-            })
+            if let Some(reference) = reference_image_source(image, capture) {
+                Some(Draft {
+                    kind: ClipboardKind::Image,
+                    sub_kind: None,
+                    content: reference.path.to_string_lossy().into_owned(),
+                    search_text: None,
+                    summary: None,
+                    file_types: None,
+                    width: Some(reference.width),
+                    height: Some(reference.height),
+                    size: Some(reference.size),
+                })
+            } else {
+                let stored = store.store(image)?;
+                Some(Draft {
+                    kind: ClipboardKind::Image,
+                    sub_kind: None,
+                    content: stored.file_name,
+                    search_text: None,
+                    summary: None,
+                    file_types: None,
+                    width: Some(stored.width),
+                    height: Some(stored.height),
+                    size: Some(stored.size),
+                })
+            }
         }
     };
 
@@ -766,6 +860,7 @@ mod tests {
             bytes: sample_png(20, 10),
             width: 20,
             height: 10,
+            source_path: None,
         });
         let item = build_item(&s, &payload).unwrap().unwrap();
         assert_eq!(item.kind, ClipboardKind::Image);
@@ -782,6 +877,100 @@ mod tests {
     }
 
     #[test]
+    fn image_with_matching_local_path_is_referenced_without_copy() {
+        let (dir, s) = store();
+        let bytes = sample_png(20, 10);
+        let source = dir.path().join("photo.png");
+        std::fs::write(&source, &bytes).unwrap();
+
+        let payload = ClipboardPayload::Image(ImagePayload {
+            bytes: bytes.clone(),
+            width: 20,
+            height: 10,
+            source_path: source.to_str().map(str::to_owned),
+        });
+        let item = build_item(&s, &payload).unwrap().unwrap();
+
+        assert_eq!(item.kind, ClipboardKind::Image);
+        assert_eq!(item.content, source.to_str().unwrap());
+        assert_eq!(item.width, Some(20));
+        assert_eq!(item.height, Some(10));
+        assert_eq!(
+            item.size,
+            Some(std::fs::metadata(&source).unwrap().len() as i64)
+        );
+        assert_eq!(
+            item.content_hash,
+            content_hash(ClipboardKind::Image, &item.content)
+        );
+        // 关键：按位图字节本该落盘的托管副本没有生成。
+        let expected_name = format!("{}.png", blake3::hash(&bytes).to_hex());
+        assert!(!s.origin_path(&expected_name).exists());
+    }
+
+    #[test]
+    fn image_with_jpeg_path_is_referenced() {
+        use std::io::Cursor;
+
+        let (dir, s) = store();
+        let buf = image::RgbImage::from_pixel(20, 10, image::Rgb([1, 2, 3]));
+        let mut jpeg = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(buf)
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        let bytes = jpeg.into_inner();
+        let source = dir.path().join("photo.JPG");
+        std::fs::write(&source, &bytes).unwrap();
+
+        let payload = ClipboardPayload::Image(ImagePayload {
+            bytes: sample_png(20, 10),
+            width: 20,
+            height: 10,
+            source_path: source.to_str().map(str::to_owned),
+        });
+        let item = build_item(&s, &payload).unwrap().unwrap();
+
+        assert_eq!(item.content, source.to_str().unwrap());
+    }
+
+    #[test]
+    fn image_path_falls_back_to_copy_when_dimensions_mismatch() {
+        let (dir, s) = store();
+        let source = dir.path().join("photo.png");
+        std::fs::write(&source, sample_png(40, 30)).unwrap();
+
+        let payload = ClipboardPayload::Image(ImagePayload {
+            bytes: sample_png(20, 10),
+            width: 20,
+            height: 10,
+            source_path: source.to_str().map(str::to_owned),
+        });
+        let item = build_item(&s, &payload).unwrap().unwrap();
+
+        assert!(item.content.ends_with(".png"));
+        assert!(s.origin_path(&item.content).exists());
+        assert!(source.exists());
+    }
+
+    #[test]
+    fn image_path_falls_back_to_copy_when_file_missing() {
+        let (_dir, s) = store();
+        let missing =
+            std::env::temp_dir().join(format!("ecopaste-missing-{}.png", uuid::Uuid::new_v4()));
+
+        let payload = ClipboardPayload::Image(ImagePayload {
+            bytes: sample_png(20, 10),
+            width: 20,
+            height: 10,
+            source_path: missing.to_str().map(str::to_owned),
+        });
+        let item = build_item(&s, &payload).unwrap().unwrap();
+
+        assert!(item.content.ends_with(".png"));
+        assert!(s.origin_path(&item.content).exists());
+    }
+
+    #[test]
     fn disabled_image_yields_none() {
         let (_d, s) = store();
         let capture = Capture {
@@ -792,6 +981,7 @@ mod tests {
             bytes: sample_png(20, 10),
             width: 20,
             height: 10,
+            source_path: None,
         });
         let item =
             build_item_with_settings(&s, &payload, &capture, &Sensitive::default(), false).unwrap();
@@ -810,6 +1000,7 @@ mod tests {
             bytes: bytes.clone(),
             width: 20,
             height: 10,
+            source_path: None,
         });
         let item =
             build_item_with_settings(&s, &payload, &capture, &Sensitive::default(), false).unwrap();

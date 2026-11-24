@@ -45,8 +45,8 @@ pub struct UpsertResult {
 
 /// 计算去重指纹：`blake3("<kind>:<content>")`。
 /// 加 `kind` 前缀，避免 text 与 files 恰好同串内容被误判为重复。
-/// text 直接哈希内容串即可；image/files 的 `content` 是落盘引用/路径，
-/// 调用方持有原始字节时可改为对原始内容字节哈希后写入 `content_hash`。
+/// image 的 `content` 有两种形态：托管副本是 `<PNG 字节哈希>.png`（等价按字节去重），
+/// 外部引用是绝对路径（等价按路径去重）；files 的 `content` 是路径清单。
 pub fn content_hash(kind: ClipboardKind, content: &str) -> String {
     let mut hasher = Hasher::new();
     hasher.update(kind_tag(kind).as_bytes());
@@ -331,11 +331,12 @@ pub async fn increment_item_use_count(pool: &SqlitePool, id: &str) -> Result<()>
     Ok(())
 }
 
-/// 删除单条记录。若删除的是图片记录，返回其落盘文件名（`<hash>.png`），供调用方删图；
-/// 否则返回 `None`。记录不存在时也返回 `None`。
+/// 删除单条记录。若删除的是图片记录，返回其 `content`（托管副本是 `<hash>.png`，
+/// 外部引用是绝对路径），供调用方按 [`crate::clipboard::ImageRef`] 决定删什么；否则返回 `None`。
+/// 记录不存在时也返回 `None`。
 ///
-/// image 去重指纹源自 PNG 字节、落盘文件名即字节哈希，故库里同图至多一行，
-/// 删行后该文件必为孤儿，调用方可直接删，无需引用计数。
+/// 托管 image 行按 PNG 字节哈希去重、落盘文件名即字节哈希，故至多一行引用该文件，删行后可直接删；
+/// 外部引用行只删缩略图缓存，原文件归用户所有。
 pub async fn delete_item(pool: &SqlitePool, id: &str) -> Result<Option<String>> {
     let row = sqlx::query_as::<_, (ClipboardKind, String)>(
         "DELETE FROM clipboard_items WHERE id = ? RETURNING kind, content",
@@ -348,7 +349,8 @@ pub async fn delete_item(pool: &SqlitePool, id: &str) -> Result<Option<String>> 
     Ok(row.and_then(|(kind, content)| image_file_name(kind, content)))
 }
 
-/// 取被删行里需要连带删除的图片文件名：kind 为 image 时 `content` 即文件名，否则 `None`。
+/// 取被删行里需要连带处理的图片 `content`：kind 为 image 时即 `content`
+/// （托管文件名或外部绝对路径，由调用方用 `ImageRef` 分流），否则 `None`。
 fn image_file_name(kind: ClipboardKind, content: String) -> Option<String> {
     (kind == ClipboardKind::Image).then_some(content)
 }
@@ -377,7 +379,8 @@ pub async fn delete_items(pool: &SqlitePool, ids: &[String]) -> Result<u64> {
     Ok(result.rows_affected())
 }
 
-/// 历史清理的结果：删除行数 + 被删行 id（供内存索引同步）+ 其中图片记录的落盘文件名（供调用方删图）。
+/// 历史清理的结果：删除行数 + 被删行 id（供内存索引同步）+ 其中图片记录的 `content`
+/// （托管文件名 / 外部绝对路径，供调用方按 `ImageRef` 清理应用侧文件）。
 #[derive(Debug, Default)]
 pub struct CleanupOutcome {
     pub removed: u64,

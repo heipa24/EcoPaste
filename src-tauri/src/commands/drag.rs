@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use sqlx::SqlitePool;
 use tauri::{AppHandle, State};
 
-use crate::clipboard::{icon_png, FileIconStore, ImageStore};
+use crate::clipboard::{icon_png, FileIconStore, ImageRef, ImageStore};
 use crate::core::{AppError, Result};
 use crate::db::items::find_item_by_id;
 use crate::db::models::{ClipboardItem, ClipboardKind, ClipboardSubKind, Platform};
@@ -126,7 +126,7 @@ fn resolve_drag_payload(
             Ok(DragPayload::Files(paths))
         }
         ClipboardKind::Image => {
-            let path = store.origin_path(&item.content);
+            let path = store.image_path(&ImageRef::parse(&item.content));
             if !path.exists() {
                 return Err(AppError::Clipboard(
                     crate::i18n::commands::label(lang, Key::DragImageMissing).to_string(),
@@ -183,7 +183,9 @@ async fn build_preview(
         DragPayload::Text { .. } => None,
         DragPayload::Files(paths) => {
             if matches!(item.kind, ClipboardKind::Image) {
-                if let Some(bytes) = read_image_thumbnail(image_store, &item.content) {
+                if let Some(bytes) =
+                    read_image_thumbnail(image_store, &ImageRef::parse(&item.content))
+                {
                     return Some(bytes);
                 }
                 // 缩略图缺失（首次拖拽 + 前端尚未浏览过）：回退 OS 图标，不阻塞拖拽启动。
@@ -195,10 +197,11 @@ async fn build_preview(
     }
 }
 
-/// 读 `<thumbnails>/<hash[..2]>/<hash>.png` 字节。首次拖拽且前端未浏览过时缩略图可能不存在，
-/// 此时返回 None 让上层走 icon 回退——不要在这里同步生成（解码大图会卡住拖拽启动）。
-fn read_image_thumbnail(store: &ImageStore, file_name: &str) -> Option<Vec<u8>> {
-    let path = store.thumbnail_path(file_name);
+/// 读 `<thumbnails>/<hash[..2]>/<hash>.png` 字节（外部引用按路径哈希键读缓存）。
+/// 首次拖拽且前端未浏览过时缩略图可能不存在，此时返回 None 让上层走 icon 回退——
+/// 不要在这里同步生成（解码大图会卡住拖拽启动）。
+fn read_image_thumbnail(store: &ImageStore, image: &ImageRef) -> Option<Vec<u8>> {
+    let path = store.thumbnail_path_for(image);
     match std::fs::read(&path) {
         Ok(b) => Some(b),
         Err(err) => {

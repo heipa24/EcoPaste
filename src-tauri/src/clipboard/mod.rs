@@ -30,7 +30,7 @@ pub use payload::{ClipboardPayload, ImagePayload, TextPayload};
 pub use read::ClipboardReader;
 pub use sound::play_copy_sound;
 pub use source::detect_frontmost;
-pub use storage::ImageStore;
+pub use storage::{external_thumbnail_key, ImageRef, ImageStore};
 pub use watcher::{init, materialize_source, persist_and_notify, WatcherPause};
 pub use write::write_to_clipboard;
 

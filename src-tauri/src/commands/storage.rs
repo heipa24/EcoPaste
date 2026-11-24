@@ -9,6 +9,7 @@ use sqlx::SqlitePool;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::clipboard::{external_thumbnail_key, ImageRef};
 use crate::core::Result;
 use crate::db::DatabaseState;
 use crate::settings::Settings;
@@ -107,19 +108,19 @@ pub async fn clean_resource_cache(
 ) -> Result<CleanCacheResult> {
     let pool = db.pool().await;
     let resources_dir = crate::core::paths::resources_dir(&app)?;
-    let image_files = referenced_image_files(&pool).await?;
+    let (origin_files, thumbnail_files) = referenced_image_files(&pool).await?;
     let app_icon_files = referenced_app_icon_files(&pool).await?;
     let file_icon_files = referenced_file_icon_files(&pool).await?;
 
     let mut removed = CleanCacheStats::default();
     clean_sharded_files(
         &resources_dir.join("clipboard-images").join("origin"),
-        &image_files,
+        &origin_files,
         &mut removed,
     )?;
     clean_sharded_files(
         &resources_dir.join("clipboard-images").join("thumbnails"),
-        &image_files,
+        &thumbnail_files,
         &mut removed,
     )?;
     clean_flat_files(
@@ -417,15 +418,33 @@ impl Drop for WatcherPauseRestore {
     }
 }
 
-/// 查询仍被 image 历史记录引用的图片文件名。
-async fn referenced_image_files(pool: &SqlitePool) -> Result<HashSet<String>> {
+/// 查询仍被 image 历史记录引用的应用侧文件，拆成两个集合：
+/// - `origin`：托管副本的文件名（`origin/` 下的原图）；
+/// - `thumbnails`：托管文件名 + 外部路径的缩略图缓存键（`thumbnails/` 下的缓存）。
+///
+/// 外部引用的原图在用户自己的目录里，不属于资源目录，因此不进任何清理集合。
+async fn referenced_image_files(pool: &SqlitePool) -> Result<(HashSet<String>, HashSet<String>)> {
     let rows =
         sqlx::query_scalar::<_, String>("SELECT content FROM clipboard_items WHERE kind = 'image'")
             .fetch_all(pool)
             .await
             .context("failed to query referenced image files")?;
 
-    Ok(rows.into_iter().collect())
+    let mut origin = HashSet::new();
+    let mut thumbnails = HashSet::new();
+    for content in rows {
+        match ImageRef::parse(&content) {
+            ImageRef::Managed(file_name) => {
+                origin.insert(file_name.clone());
+                thumbnails.insert(file_name);
+            }
+            ImageRef::External(path) => {
+                thumbnails.insert(external_thumbnail_key(&path));
+            }
+        }
+    }
+
+    Ok((origin, thumbnails))
 }
 
 /// 查询仍被来源应用引用的应用图标文件名。

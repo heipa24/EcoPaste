@@ -65,8 +65,10 @@ capture order.
 - Text `summary` is a trimmed, capped list preview.
 - Plain text subtypes (`url`, `email`, `color`, `path`) are detected in Rust by
   `clipboard/detect.rs`.
-- Images are stored as PNG resources; the database `content` is the image file
-  name.
+- Images normally store a PNG copy and put `<hash>.png` in `content`. When the
+  clipboard also exposes a single png/jpg/jpeg file whose dimensions match the
+  bitmap, the record instead stores that absolute path in `content` and no copy
+  is written; `clipboard::ImageRef` is the discriminator for readers.
 - Files store newline-separated paths in `content` and compact file kind markers
   in `file_types`.
 
@@ -84,6 +86,10 @@ checks this hash:
 - New content inserts a row.
 - Existing content increments `use_count`, refreshes `updated_at`, and returns
   `deduplicated = true`.
+
+For images this means byte-level dedupe for managed copies (`content` carries the
+PNG digest) and path-level dedupe for external references (`content` is the
+path). The same picture at two paths yields two records by design.
 
 Metadata edits such as notes, favorites, pins, and groups must not refresh
 `updated_at`; that timestamp means "content was reused." This is called out in

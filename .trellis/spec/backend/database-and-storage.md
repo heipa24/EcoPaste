@@ -93,6 +93,23 @@ Do not resolve `app_local_data_dir` independently in feature modules. Leaf file
 names remain owned by the modules that write them, such as `settings.json`,
 `clipboard.db`, and image/icon stores.
 
+## Image Content References
+
+For `kind = 'image'`, `clipboard_items.content` has exactly two forms:
+
+- Managed copy: `<blake3(PNG bytes)>.png`, stored under
+  `resources/clipboard-images/origin/<hh>/`.
+- External reference: an absolute local path. No origin copy is written or
+  deleted; the thumbnail is still cached under
+  `resources/clipboard-images/thumbnails/<blake3(path)[..2]>/` and rebuilt when
+  the source mtime changes.
+
+`clipboard::ImageRef::parse` is the single discriminator (`Path::is_absolute`).
+Deletion, history cleanup, and cache cleaning must go through
+`ImageStore::remove_ref`; external rows only drop their thumbnail cache.
+Backups round-trip the path string verbatim and do not package external files,
+so a restored record may be missing on another machine.
+
 ## Storage Switching and Backups
 
 `commands/storage.rs` can move the data root while the app is running. It pauses

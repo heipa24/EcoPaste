@@ -9,7 +9,7 @@ use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::storage::ImageStore;
+use super::storage::{ImageRef, ImageStore};
 use super::watcher::CLIPBOARD_UPDATED_EVENT;
 use crate::db::items::cleanup_history;
 use crate::settings::{Retention, RetentionUnit, SettingsStore};
@@ -83,22 +83,24 @@ fn cleanup_interval(app: &AppHandle) -> Option<Duration> {
     Some(Duration::from_secs(u64::from(hours) * 60 * 60))
 }
 
-/// 删除被清理图片记录的落盘文件（原图 + 缩略图）。`ImageStore` 未注册或单个文件删除失败
-/// 都只记日志、不阻断——清理本身已成功，残留文件最坏只是占用磁盘，不影响功能。
-fn remove_images(app: &AppHandle, file_names: &[String]) {
-    if file_names.is_empty() {
+/// 删除被清理图片记录的应用侧文件：托管副本删原图 + 缩略图，外部引用只删缩略图缓存。
+/// `ImageStore` 未注册或单个文件删除失败都只记日志、不阻断——清理本身已成功，
+/// 残留文件最坏只是占用磁盘，不影响功能。
+fn remove_images(app: &AppHandle, contents: &[String]) {
+    if contents.is_empty() {
         return;
     }
     let Some(store) = app.try_state::<ImageStore>() else {
         log::warn!(
             "image store unavailable; skip removing {} image file(s)",
-            file_names.len()
+            contents.len()
         );
         return;
     };
-    for file_name in file_names {
-        if let Err(err) = store.remove(file_name) {
-            log::warn!("remove cleaned image {file_name} failed: {err}");
+    for content in contents {
+        let image = ImageRef::parse(content);
+        if let Err(err) = store.remove_ref(&image) {
+            log::warn!("remove cleaned image {content} failed: {err}");
         }
     }
 }

@@ -1,14 +1,16 @@
-//! 图片落盘：按内容哈希分片存储原图与缩略图。
+//! 图片存储：托管副本按内容哈希分片落盘，用户本地图片只引用路径、不复制。
 //!
-//! 目录布局（`content` 字段存文件名 `<hash>.png`，分片目录由此函数推导，不入库）：
+//! 托管目录布局（`content` 存文件名 `<hash>.png`，分片目录由文件名推导，不入库）：
 //! ```text
 //! <app_local_data>/resources/clipboard-images/
 //!   origin/<hash[..2]>/<hash>.png       原图（PNG），复制时落盘
 //!   thumbnails/<hash[..2]>/<hash>.png   缩略图（PNG，最长边 <= THUMBNAIL_MAX），首次预览时按需生成
 //! ```
-//! 文件名取「PNG 字节的 blake3」：同一张图重复复制 → 同字节 → 同文件名，落盘幂等，
-//! 且与去重指纹同源（image 的 `content_hash` 即对 PNG 字节哈希）。
+//! 文件名取「PNG 字节的 blake3」：同一张图重复复制 → 同字节 → 同文件名，落盘幂等。
 //! 按 hash 前 2 位 hex 分 256 个子目录，避免重度使用下单目录文件爆量。
+//!
+//! 外部引用（`content` 存绝对路径）不落原图：缩略图仍缓存到 `thumbnails/`，
+//! 缓存键取「路径串的 blake3」，源文件 mtime 更新时重建；删除记录只删缓存，绝不删用户文件。
 //!
 //! 缩略图的解码/缩放/编码不在复制热路径上——`store` 只写原图，缩略图由
 //! [`ImageStore::ensure_thumbnail`] 在前端首次取图时懒生成并缓存。
@@ -31,6 +33,43 @@ const THUMBNAIL_MAX: u32 = 300;
 const IMAGES_DIR: &str = "clipboard-images";
 const ORIGIN_DIR: &str = "origin";
 const THUMBNAILS_DIR: &str = "thumbnails";
+
+/// 一条 image 记录的图片来源。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageRef {
+    /// 托管副本：`content` = `<hash>.png`，原图在 `origin/` 下。
+    Managed(String),
+    /// 用户本地文件：`content` = 绝对路径，应用不复制、不删除。
+    External(PathBuf),
+}
+
+impl ImageRef {
+    /// 按 `content` 形态判定来源：绝对路径视为外部文件，其余沿用托管文件名的历史语义。
+    pub fn parse(content: &str) -> Self {
+        let path = Path::new(content);
+        if path.is_absolute() {
+            Self::External(path.to_path_buf())
+        } else {
+            Self::Managed(content.to_owned())
+        }
+    }
+}
+
+/// 可直接引用路径的图片格式：当前解码链路只启用 png / jpeg，
+/// 其余扩展名即使剪贴板带路径也回落到位图落盘，避免缩略图/写回解码失败。
+pub fn is_referenceable_image_path(path: &str) -> bool {
+    let Some(ext) = Path::new(path).extension().and_then(|ext| ext.to_str()) else {
+        return false;
+    };
+
+    matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg")
+}
+
+/// 外部图片的缩略图缓存键：路径串的 blake3 + `.png`。
+/// 与托管文件名的区别是它只是缓存名，不对应任何原图文件。
+pub fn external_thumbnail_key(path: &Path) -> String {
+    format!("{}.png", blake3_hex(path.to_string_lossy().as_bytes()))
+}
 
 /// 一次图片落盘的结果，交给 ingest 写入 `ClipboardItem`。
 pub struct StoredImage {
@@ -116,11 +155,79 @@ impl ImageStore {
         Ok(thumb_path)
     }
 
+    /// 解析原图可读路径：托管取 `origin/` 下的副本；外部直接返回用户文件路径。
+    /// 不做存在性校验，调用方按需自行判断（缺失时给出用户可读错误 / 占位）。
+    pub fn image_path(&self, image: &ImageRef) -> PathBuf {
+        match image {
+            ImageRef::Managed(file_name) => self.origin_path(file_name),
+            ImageRef::External(path) => path.clone(),
+        }
+    }
+
+    /// 解析缩略图缓存路径：托管沿用文件名分片；外部按路径哈希生成缓存名。
+    pub fn thumbnail_path_for(&self, image: &ImageRef) -> PathBuf {
+        match image {
+            ImageRef::Managed(file_name) => self.thumbnail_path(file_name),
+            ImageRef::External(path) => {
+                let key = external_thumbnail_key(path);
+                self.shard_path(THUMBNAILS_DIR, &key, &key)
+            }
+        }
+    }
+
+    /// 确保缩略图存在并返回其绝对路径。托管与外部走同一套「读取 → 缩放 → 编码 → 落盘」，
+    /// 区别只在源路径与缓存键；外部文件 mtime 更新时重建缓存。
+    pub fn ensure_thumbnail_for(&self, image: &ImageRef) -> Result<PathBuf> {
+        match image {
+            ImageRef::Managed(file_name) => self.ensure_thumbnail(file_name),
+            ImageRef::External(path) => self.ensure_external_thumbnail(path),
+        }
+    }
+
+    /// 外部图片缩略图：源文件更新（mtime 晚于缓存）时重新生成，避免显示旧图。
+    fn ensure_external_thumbnail(&self, source: &Path) -> Result<PathBuf> {
+        let key = external_thumbnail_key(source);
+        let thumb_path = self.shard_path(THUMBNAILS_DIR, &key, &key);
+        if thumbnail_is_fresh(&thumb_path, source) {
+            return Ok(thumb_path);
+        }
+
+        let bytes = std::fs::read(source)
+            .with_context(|| format!("failed to read external image {source:?}"))?;
+        let thumb_bytes = encode_thumbnail(&bytes)?;
+        write_replace(&thumb_path, &thumb_bytes)?;
+        Ok(thumb_path)
+    }
+
+    /// 缩略图是否需要重建：托管副本内容不变恒 `false`；外部引用按源文件 mtime 判断。
+    pub fn thumbnail_needs_refresh(&self, image: &ImageRef) -> bool {
+        match image {
+            ImageRef::Managed(_) => false,
+            ImageRef::External(path) => !thumbnail_is_fresh(&self.thumbnail_path_for(image), path),
+        }
+    }
+
+    /// 删除一条图片记录对应的应用侧文件：
+    /// 托管删原图 + 缩略图；外部只删缩略图缓存，绝不触碰用户文件。
+    pub fn remove_ref(&self, image: &ImageRef) -> Result<()> {
+        match image {
+            ImageRef::Managed(file_name) => self.remove(file_name),
+            ImageRef::External(path) => {
+                let key = external_thumbnail_key(path);
+                let thumb = self.shard_path(THUMBNAILS_DIR, &key, &key);
+                remove_if_present(&thumb)?;
+                remove_dir_if_empty(thumb.parent());
+                Ok(())
+            }
+        }
+    }
+
     /// 删除一张图片的原图与缩略图。缩略图懒生成、可能不存在，缺失文件视作成功（幂等）。
     /// 删后顺手清理变空的分片目录（`origin/<ab>`、`thumbnails/<ab>`）。
     ///
-    /// 调用前提：库里该图至多一行（image 去重指纹源自 PNG 字节，落盘文件名即字节哈希），
-    /// 故删行后该文件必为孤儿，可直接删，无需引用计数。其余 IO 错误上抛由调用方记日志。
+    /// 调用前提：托管 image 行按 PNG 字节哈希去重、落盘文件名即字节哈希，故至多一行引用该文件；
+    /// 外部引用记录不走本函数（[`Self::remove_ref`] 只删它们的缩略图缓存）。
+    /// 其余 IO 错误上抛由调用方记日志。
     pub fn remove(&self, file_name: &str) -> Result<()> {
         let origin = self.origin_path(file_name);
         let thumb = self.thumbnail_path(file_name);
@@ -179,11 +286,33 @@ fn blake3_hex(bytes: &[u8]) -> String {
     hasher.finalize().to_hex().to_string()
 }
 
+/// 缩略图是否仍比源文件新：缓存缺失或 mtime 无法读取时视为过期，交给调用方重建。
+fn thumbnail_is_fresh(thumb: &Path, source: &Path) -> bool {
+    let (Ok(thumb_meta), Ok(source_meta)) = (std::fs::metadata(thumb), std::fs::metadata(source))
+    else {
+        return false;
+    };
+    match (thumb_meta.modified(), source_meta.modified()) {
+        (Ok(thumb_at), Ok(source_at)) => thumb_at >= source_at,
+        _ => false,
+    }
+}
+
 /// 写文件（自动建分片目录）；目标已存在则跳过，保证幂等且不重复 IO。
 fn write_if_absent(path: &Path, bytes: &[u8]) -> Result<()> {
     if path.exists() {
         return Ok(());
     }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create image dir {parent:?}"))?;
+    }
+    std::fs::write(path, bytes).with_context(|| format!("failed to write image {path:?}"))?;
+    Ok(())
+}
+
+/// 覆盖写入文件（自动建分片目录）：外部图片源文件更新时，旧缩略图必须被替换。
+fn write_replace(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("failed to create image dir {parent:?}"))?;
@@ -252,6 +381,7 @@ mod tests {
             bytes: sample_png(64, 48),
             width: 64,
             height: 48,
+            source_path: None,
         };
 
         let stored = store.store(&payload).unwrap();
@@ -284,6 +414,7 @@ mod tests {
             bytes: sample_png(64, 48),
             width: 64,
             height: 48,
+            source_path: None,
         };
         let stored = store.store(&payload).unwrap();
 
@@ -315,6 +446,7 @@ mod tests {
             bytes: sample_png(32, 32),
             width: 32,
             height: 32,
+            source_path: None,
         };
 
         let a = store.store(&payload).unwrap();
@@ -331,6 +463,7 @@ mod tests {
             bytes: sample_png(40, 30),
             width: 40,
             height: 30,
+            source_path: None,
         };
         let stored = store.store(&payload).unwrap();
         store.ensure_thumbnail(&stored.file_name).unwrap();
@@ -363,6 +496,7 @@ mod tests {
             bytes: sample_png(40, 30),
             width: 40,
             height: 30,
+            source_path: None,
         };
         let stored = store.store(&payload).unwrap();
         let shard = store
@@ -389,6 +523,7 @@ mod tests {
             bytes: sample_png(16, 16),
             width: 16,
             height: 16,
+            source_path: None,
         };
         let stored = store.store(&payload).unwrap();
         // 只落了原图，缩略图从未生成；remove 不应因缩略图缺失而失败。
@@ -417,6 +552,53 @@ mod tests {
                 .join("ab")
                 .join(file_name)
         );
+    }
+
+    #[test]
+    fn image_ref_parses_managed_and_external_forms() {
+        assert_eq!(
+            ImageRef::parse("abcdef0123.png"),
+            ImageRef::Managed("abcdef0123.png".to_owned())
+        );
+
+        let path = std::env::temp_dir().join("ecopaste-ref.png");
+        assert_eq!(ImageRef::parse(path.to_str().unwrap()), {
+            ImageRef::External(path)
+        });
+    }
+
+    #[test]
+    fn referenceable_extensions_cover_png_and_jpeg_only() {
+        for ok in ["a.png", "a.PNG", "a.jpg", "a.JPEG"] {
+            assert!(
+                is_referenceable_image_path(ok),
+                "{ok} should be referenceable"
+            );
+        }
+        for bad in ["a.gif", "a.webp", "a.svg", "a.heic", "a.png.exe", "png"] {
+            assert!(
+                !is_referenceable_image_path(bad),
+                "{bad} should not be referenceable"
+            );
+        }
+    }
+
+    #[test]
+    fn external_thumbnail_caches_and_keeps_source_untouched() {
+        let (dir, store) = temp_store();
+        let source = dir.path().join("photo.png");
+        std::fs::write(&source, sample_png(64, 48)).unwrap();
+
+        let image = ImageRef::External(source.clone());
+        let thumb = store.ensure_thumbnail_for(&image).unwrap();
+        assert_ne!(thumb, source);
+        assert!(thumb.exists());
+        assert!(thumb.starts_with(store.images_root().join("thumbnails")));
+
+        // 删除记录只清缓存，绝不删用户文件。
+        store.remove_ref(&image).unwrap();
+        assert!(source.exists());
+        assert!(!thumb.exists());
     }
 
     /// 极简自清理临时目录（避免引第三方 tempfile 依赖）。

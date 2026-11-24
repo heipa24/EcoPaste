@@ -13,7 +13,7 @@ use tauri_plugin_dialog::DialogExt;
 use crate::clipboard::{
     add_app_from_path, build_item_with_settings, delete_unreferenced_apps, detect_frontmost,
     materialize_source, persist_and_notify, refresh_running_apps, sanitize_css_color, AppIconStore,
-    AppsRegistry, ClipboardReader, FileIconStore, ImageStore, WritebackGuard,
+    AppsRegistry, ClipboardReader, FileIconStore, ImageRef, ImageStore, WritebackGuard,
 };
 use crate::core::{AppError, Result};
 use crate::db::items::{
@@ -191,20 +191,26 @@ pub async fn save_clipboard_image_to_file(
         ));
     }
 
-    validate_image_file_name(&item.content)?;
+    let image = ImageRef::parse(&item.content);
+    if let ImageRef::Managed(file_name) = &image {
+        validate_image_file_name(file_name)?;
+    }
 
-    let source = store.origin_path(&item.content);
+    let source = store.image_path(&image);
     if !source.is_file() {
         return Err(AppError::Clipboard("image file does not exist".to_owned()));
     }
+
+    let extension = save_image_extension(&image, &source);
+    let filter_label = extension.to_ascii_uppercase();
 
     let _auto_hide_guard = ClipboardAutoHideSuspendGuard::new();
     let mut dialog = app
         .dialog()
         .file()
-        .add_filter("PNG", &["png"])
+        .add_filter(&filter_label, &[extension.as_str()])
         .set_can_create_directories(true)
-        .set_file_name(default_saved_image_file_name(&item))
+        .set_file_name(default_saved_image_file_name(&item, &extension))
         .set_title(crate::i18n::clipboard_menu::label(
             crate::i18n::current_language(&app),
             crate::i18n::clipboard_menu::Key::SaveImage,
@@ -226,6 +232,16 @@ pub async fn save_clipboard_image_to_file(
     let target = target_path
         .into_path()
         .map_err(|err| AppError::Clipboard(format!("save path is invalid: {err}")))?;
+
+    // 另存到原路径（外部引用图片常见于用户选择同一文件）时直接视为成功，避免 copy 覆盖自身报错。
+    if source == target {
+        return target
+            .to_str()
+            .map(str::to_owned)
+            .map(Some)
+            .ok_or_else(|| AppError::Clipboard("save path is not valid utf-8".to_owned()));
+    }
+
     let source_for_copy = source.clone();
     let target_for_copy = target.clone();
 
@@ -600,35 +616,45 @@ pub async fn get_clipboard_item(
 }
 
 /// 为 image 条目补齐缩略图绝对路径，前端可直接渲染。
-/// 历史脏数据（非 `<hash>.png`）或缩略图生成失败时降级为 `None`，不影响列表返回。
+/// 托管记录：历史脏数据（非 `<hash>.png`）或缩略图生成失败时降级为 `None`。
+/// 外部引用：源文件缺失时直接 `None`（前端显示缺失占位），缓存缩略图不单独展示。
 async fn attach_image_thumbnail_path(store: &ImageStore, item: &mut ClipboardItem) -> Result<()> {
     if item.kind != ClipboardKind::Image {
         return Ok(());
     }
 
-    if validate_image_file_name(&item.content).is_err() {
-        item.image_thumbnail_path = None;
-        return Ok(());
+    let image = ImageRef::parse(&item.content);
+    match &image {
+        ImageRef::Managed(file_name) if validate_image_file_name(file_name).is_err() => {
+            item.image_thumbnail_path = None;
+            return Ok(());
+        }
+        ImageRef::External(_) if !store.image_path(&image).is_file() => {
+            item.image_thumbnail_path = None;
+            return Ok(());
+        }
+        _ => {}
     }
 
-    let file_name = item.content.clone();
-    let thumb_path = store.thumbnail_path(&file_name);
+    let thumb_path = store.thumbnail_path_for(&image);
     let thumb_exists = thumb_path.exists();
+    let needs_refresh = thumb_exists && store.thumbnail_needs_refresh(&image);
+    let thumb_ready = thumb_exists && !needs_refresh;
 
-    let immediate_path = if thumb_exists {
+    let immediate_path = if thumb_ready {
         thumb_path
     } else {
-        store.origin_path(&file_name)
+        store.image_path(&image)
     };
 
     item.image_thumbnail_path = immediate_path.to_str().map(str::to_owned);
 
-    // 缩略图不存在时后台异步预热，避免把大图缩放阻塞在列表/单条查询的返回路径上。
-    if !thumb_exists {
+    // 缩略图不存在或外部源文件已更新时后台异步预热/重建，避免把大图缩放阻塞在列表/单条查询的返回路径上。
+    if !thumb_ready {
         let store = store.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            if let Err(err) = store.ensure_thumbnail(&file_name) {
-                log::warn!("ensure image thumbnail failed for {:?}: {err}", file_name);
+            if let Err(err) = store.ensure_thumbnail_for(&image) {
+                log::warn!("ensure image thumbnail failed for {image:?}: {err}");
             }
         });
     }
@@ -799,11 +825,28 @@ fn compute_available_actions(item: &ClipboardItem) -> Vec<ClipboardAction> {
     actions
 }
 
+/// 另存图片时的扩展名：托管副本恒为 png；外部引用沿用源文件扩展名（仅限可引用格式）。
+fn save_image_extension(image: &ImageRef, source: &Path) -> String {
+    match image {
+        ImageRef::Managed(_) => "png".to_owned(),
+        ImageRef::External(_) => source
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.to_ascii_lowercase())
+            .filter(|ext| matches!(ext.as_str(), "png" | "jpg" | "jpeg"))
+            .unwrap_or_else(|| "png".to_owned()),
+    }
+}
+
 /// 生成图片另存为对话框默认文件名。
-fn default_saved_image_file_name(item: &ClipboardItem) -> String {
+fn default_saved_image_file_name(item: &ClipboardItem, extension: &str) -> String {
     let local = item.created_at.with_timezone(&Local);
 
-    format!("EcoPaste-image-{}.png", local.format("%Y%m%d-%H%M%S"))
+    format!(
+        "EcoPaste-image-{}.{}",
+        local.format("%Y%m%d-%H%M%S"),
+        extension
+    )
 }
 
 /// 保存文件对话框会短暂转移焦点；期间暂停剪贴板窗口失焦/外部点击自动隐藏。
@@ -904,8 +947,11 @@ async fn build_clipboard_preview_payload(
             text = Some(preview_text(&item, redact_sensitive));
         }
         ClipboardKind::Image => {
-            validate_image_file_name(&item.content)?;
-            let path = image_store.origin_path(&item.content);
+            let image = ImageRef::parse(&item.content);
+            if let ImageRef::Managed(file_name) = &image {
+                validate_image_file_name(file_name)?;
+            }
+            let path = image_store.image_path(&image);
             image_exists = path.exists();
             image_path = Some(path_to_string(&path, "image path")?);
         }
@@ -1358,7 +1404,8 @@ pub async fn toggle_clipboard_item_pinned(
     crate::db::items::toggle_item_pinned(&pool, &id).await
 }
 
-/// 删除单条记录（薄封装）。若删的是图片记录，连带删除其落盘文件（原图 + 缩略图）。
+/// 删除单条记录（薄封装）。若删的是图片记录，托管副本连带删除原图 + 缩略图；
+/// 外部引用只删缩略图缓存，绝不动用户文件。
 /// 行已删成功，删文件失败仅记日志、不回滚——残留文件最坏占用磁盘，不影响功能。
 #[tauri::command]
 pub async fn delete_clipboard_item(
@@ -1367,9 +1414,10 @@ pub async fn delete_clipboard_item(
     id: String,
 ) -> Result<()> {
     let pool = db.pool().await;
-    if let Some(file_name) = crate::db::items::delete_item(&pool, &id).await? {
-        if let Err(err) = store.remove(&file_name) {
-            log::warn!("remove deleted image {file_name} failed: {err}");
+    if let Some(content) = crate::db::items::delete_item(&pool, &id).await? {
+        let image = ImageRef::parse(&content);
+        if let Err(err) = store.remove_ref(&image) {
+            log::warn!("remove deleted image {content} failed: {err}");
         }
     }
     Ok(())
@@ -1387,9 +1435,10 @@ pub async fn clear_clipboard_items(
     let pool = db.pool().await;
     let outcome = clear_items(&pool, delete_favorites, delete_pinned).await?;
 
-    for file_name in &outcome.image_files {
-        if let Err(err) = store.remove(file_name) {
-            log::warn!("remove cleared image {file_name} failed: {err}");
+    for content in &outcome.image_files {
+        let image = ImageRef::parse(content);
+        if let Err(err) = store.remove_ref(&image) {
+            log::warn!("remove cleared image {content} failed: {err}");
         }
     }
 
@@ -1824,5 +1873,77 @@ mod tests {
                 "should reject: {bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn save_extension_follows_image_source() {
+        assert_eq!(
+            save_image_extension(
+                &ImageRef::Managed("abcdef0123.png".to_owned()),
+                Path::new("/tmp/abcdef0123.png")
+            ),
+            "png"
+        );
+        assert_eq!(
+            save_image_extension(
+                &ImageRef::External(std::path::PathBuf::from("/tmp/photo.JPG")),
+                Path::new("/tmp/photo.JPG")
+            ),
+            "jpg"
+        );
+    }
+
+    #[tokio::test]
+    async fn external_image_thumbnail_empties_when_source_missing() {
+        let dir = std::env::temp_dir().join(format!("ecopaste-cmd-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = ImageStore::for_test(dir.join("images"));
+
+        let mut item = image_item();
+        item.content = dir.join("missing.png").to_str().unwrap().to_owned();
+        attach_image_thumbnail_path(&store, &mut item)
+            .await
+            .unwrap();
+
+        assert!(item.image_thumbnail_path.is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn external_image_thumbnail_uses_source_until_cache_warms() {
+        use std::io::Cursor;
+
+        let dir = std::env::temp_dir().join(format!("ecopaste-cmd-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = ImageStore::for_test(dir.join("images"));
+        let source = dir.join("photo.png");
+
+        let buf = image::RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255]));
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(buf)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        std::fs::write(&source, png.into_inner()).unwrap();
+
+        let mut item = image_item();
+        item.content = source.to_str().unwrap().to_owned();
+        attach_image_thumbnail_path(&store, &mut item)
+            .await
+            .unwrap();
+
+        let thumbnail = item.image_thumbnail_path.clone().unwrap();
+        assert_eq!(thumbnail, source.to_str().unwrap());
+
+        // 缓存键与缩略图目录：与托管副本分开存放，不覆盖原图。
+        let cached = store
+            .ensure_thumbnail_for(&ImageRef::parse(&item.content))
+            .unwrap();
+        assert!(cached.exists());
+        assert_eq!(
+            cached,
+            store.thumbnail_path_for(&ImageRef::parse(&item.content))
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

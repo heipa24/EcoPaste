@@ -26,10 +26,15 @@ pub struct TextPayload {
 
 /// 图片载荷。`bytes` 恒为 PNG 编码字节：源是 PNG 时为剪贴板原始字节（直通），
 /// 源是 TIFF/DIB 等时为库解码后重编码的 PNG。
+///
+/// `source_path` 仅在剪贴板同时给出「单张图片文件的本地路径」时存在：
+/// 下游可改为引用该路径、不落盘副本；位图仍保留用于尺寸/一致性校验与回落。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImagePayload {
-    /// PNG 编码字节。用于去重哈希与 2.3 的落盘，不直接回传前端。
+    /// PNG 编码字节。用于去重哈希与位图落盘，不直接回传前端。
     pub bytes: Vec<u8>,
     pub width: u32,
     pub height: u32,
+    /// 剪贴板文件表示里的单张图片文件路径（尚未校验存在性）。
+    pub source_path: Option<String>,
 }
