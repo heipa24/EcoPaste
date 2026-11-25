@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.1.1-beta.3](https://github.com/EcoPasteHub/EcoPaste/compare/v1.1.1-beta.2...v1.1.1-beta.3) (2026-11-25)
+
+### ✨ Features
+
+* reference local image files instead of writing clipboard copies ([618b92b](https://github.com/EcoPasteHub/EcoPaste/commit/618b92babb78e2aca9d5c2ce54acf248b5b4bda6))
+
+### ⚡️ Performance
+
+* keep clipboard list refresh within a single frame when the window opens ([4e56517](https://github.com/EcoPasteHub/EcoPaste/commit/4e565170310b4369112cb77728046e346b343b14))
+
 ## [1.1.1-beta.2](https://github.com/EcoPasteHub/EcoPaste/compare/v1.1.1-beta.1...v1.1.1-beta.2) (2026-11-24)
 
 ### 🐛 Bug Fixes
