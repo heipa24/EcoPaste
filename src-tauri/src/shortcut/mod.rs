@@ -141,7 +141,10 @@ pub fn apply(app: &AppHandle, shortcuts: &Shortcuts) -> Result<()> {
             continue;
         }
         match register_one(app, action, binding) {
-            Ok(shortcut) => active.push((action, shortcut)),
+            Ok(shortcut) => {
+                log::debug!("registered shortcut {action}={binding}");
+                active.push((action, shortcut));
+            }
             Err(err) => {
                 log::warn!("register shortcut {action}={binding} failed: {err}");
                 let _ = app.emit(

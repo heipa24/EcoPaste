@@ -55,6 +55,24 @@ impl ImageRef {
     }
 }
 
+/// 校验托管图片文件名：必须是 `<hash>.png` 形式的纯文件名，
+/// 拒绝空串 / 路径分隔符 / `..`，避免 `content` 被构造成越界路径。
+pub fn validate_image_file_name(file_name: &str) -> Result<()> {
+    let invalid = file_name.is_empty()
+        || file_name.contains('/')
+        || file_name.contains('\\')
+        || file_name.contains("..")
+        || !file_name.ends_with(".png");
+
+    if invalid {
+        return Err(AppError::Clipboard(format!(
+            "invalid image file name: {file_name:?}"
+        )));
+    }
+
+    Ok(())
+}
+
 /// 可直接引用路径的图片格式：当前解码链路只启用 png / jpeg，
 /// 其余扩展名即使剪贴板带路径也回落到位图落盘，避免缩略图/写回解码失败。
 pub fn is_referenceable_image_path(path: &str) -> bool {
