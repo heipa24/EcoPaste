@@ -17,5 +17,22 @@ pub fn label(key: Key) -> &'static str {
                 "The destination app could not receive keyboard focus. The content is copied; select the destination and paste manually, or reopen EcoPaste from that app"
             }
         }
+        Key::CopySoundUnsupportedFormat => {
+            "Unsupported audio format; base support is mp3, wav, aac, and m4a"
+        }
+        Key::CopySoundTooLarge => "Audio files must be 20 MB or smaller",
+        Key::CopySoundTooLong => "Audio must be 5 seconds or shorter",
+        Key::CopySoundDecodeFailed => "Could not decode this audio file; try another file",
+        Key::CopySoundAacDecodeFailed => {
+            "This AAC file could not be decoded and ffmpeg was not found; use an AAC-LC file, or install ffmpeg and add it to PATH"
+        }
+        Key::CopySoundFfmpegRequired => {
+            "This audio format requires ffmpeg; install ffmpeg and add it to PATH, or use mp3, wav, aac, or m4a"
+        }
+        Key::CopySoundFfmpegFailed => "ffmpeg could not transcode this audio; try another file",
+        Key::CopySoundFileMissing => "The custom sound file is missing; choose it again",
+        Key::CopySoundPlayFailed => {
+            "Could not play this sound; choose another effect or custom audio file"
+        }
     }
 }

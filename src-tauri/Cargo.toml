@@ -43,7 +43,8 @@ tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-prevent-default = "5"
 auto-launch = "0.6"
-rodio = { version = "0.20", default-features = false, features = ["symphonia-mp3"] }
+rodio = { version = "0.20", default-features = false, features = ["symphonia-mp3", "symphonia-wav", "symphonia-aac"] }
+symphonia = { version = "0.5.5", default-features = false, features = ["aac", "isomp4"] }
 file_icon_provider = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 tauri-plugin-os = "2"

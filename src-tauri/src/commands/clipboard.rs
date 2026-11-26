@@ -30,7 +30,7 @@ use crate::db::models::{
     ClipboardKind, ClipboardSubKind, Platform,
 };
 use crate::db::DatabaseState;
-use crate::settings::SettingsStore;
+use crate::settings::{Settings, SettingsStore};
 use crate::window::{self, CLIPBOARD_WINDOW_LABEL};
 
 /// 与前端 `src/constants/events.ts` 的 `TAURI_EVENT.CLIPBOARD_UPDATED` 一一对应。
@@ -378,8 +378,32 @@ pub async fn get_clipboard_preview_payload(
 
 /// 播放一次复制成功提示音，用于偏好设置页试听。
 #[tauri::command]
-pub async fn play_copy_sound() {
-    crate::clipboard::play_copy_sound();
+pub fn play_copy_sound(app: AppHandle, sound_id: Option<String>) -> Result<()> {
+    crate::clipboard::play_copy_sound(&app, sound_id).map_err(|err| {
+        log::warn!("preview copy sound failed: {err}");
+        AppError::Clipboard(
+            crate::i18n::commands::label(
+                crate::i18n::current_language(&app),
+                crate::i18n::commands::Key::CopySoundPlayFailed,
+            )
+            .to_owned(),
+        )
+    })
+}
+
+/// 导入本地音频作为复制成功提示音，校验/转码成功后写入资源目录并更新设置。
+#[tauri::command]
+pub async fn import_copy_sound(app: AppHandle, path: String) -> Result<Settings> {
+    let worker_app = app.clone();
+    let next = tauri::async_runtime::spawn_blocking(move || {
+        crate::clipboard::import_custom_copy_sound(&worker_app, Path::new(&path))
+    })
+    .await
+    .map_err(|err| AppError::Other(anyhow::anyhow!("copy sound import task failed: {err}")))?;
+
+    let next = next?;
+    crate::commands::emit_settings_updated(&app, &next);
+    Ok(next)
 }
 
 /// 把指定历史记录写回系统剪贴板（不触发模拟粘贴）。

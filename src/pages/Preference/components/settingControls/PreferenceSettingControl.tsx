@@ -16,6 +16,7 @@ import { SponsorQrControl } from "./AboutControls";
 import ActionControl from "./ActionControl";
 import CaptureOrderControl from "./CaptureOrderControl";
 import ClipboardGroupSelectControl from "./ClipboardGroupSelectControl";
+import CopySoundControl from "./CopySoundControl";
 import NumberControl from "./NumberControl";
 import PermissionControl from "./PermissionControl";
 import RetentionControl, { resolveRetentionValue } from "./RetentionControl";
@@ -111,6 +112,16 @@ const PreferenceSettingControl: FC<PreferenceSettingControlProps> = (props) => {
           onChange={onChange}
           setting={setting}
           value={typeof value === "string" ? value : "preserve"}
+        />
+      );
+    case "copySound":
+      return (
+        <CopySoundControl
+          disabled={disabled}
+          onChange={onChange}
+          setting={setting}
+          settings={settings}
+          value={value}
         />
       );
     case "sortableCheckboxTree":

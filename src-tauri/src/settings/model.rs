@@ -619,10 +619,27 @@ pub enum WindowPosition {
     Center,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Feedback {
     pub copy_sound: bool,
+    /// 内置音效 id；`classic` 为原版提示音，opencode 音效使用原文件名。
+    pub copy_sound_id: String,
+    /// 自定义音效文件名（仅文件名，位于 `<数据目录>/resources/sounds`）。
+    pub copy_sound_file: Option<String>,
+    /// 自定义音效的原始文件名，仅用于界面展示。
+    pub copy_sound_name: Option<String>,
+}
+
+impl Default for Feedback {
+    fn default() -> Self {
+        Self {
+            copy_sound: false,
+            copy_sound_id: "classic".to_owned(),
+            copy_sound_file: None,
+            copy_sound_name: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

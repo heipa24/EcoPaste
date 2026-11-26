@@ -1,3 +1,4 @@
+import type { CopySoundId } from "../constants/copySounds";
 import type {
   ClipboardCategory,
   ClipboardItemSort,
@@ -164,6 +165,9 @@ export interface Preview {
 
 export interface Feedback {
   copySound: boolean;
+  copySoundId: CopySoundId;
+  copySoundFile: string | null;
+  copySoundName: string | null;
 }
 
 export interface Filters {

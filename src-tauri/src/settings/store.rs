@@ -332,6 +332,9 @@ mod tests {
         assert!(!parsed.clipboard.content.delete_pinned_items);
         assert!(parsed.clipboard.content.delete_pinned_confirm);
         assert!(!parsed.clipboard.content.update_on_reuse);
+        assert_eq!(parsed.clipboard.feedback.copy_sound_id, "classic");
+        assert!(parsed.clipboard.feedback.copy_sound_file.is_none());
+        assert!(parsed.clipboard.feedback.copy_sound_name.is_none());
         assert_eq!(parsed.clipboard.history.cleanup_interval_hours, 0);
         assert!(parsed.clipboard.window.scroll_to_top_on_open);
         assert_eq!(

@@ -64,7 +64,11 @@
     ],
     "license": "Apache-2.0",
     "licenseFile": "../LICENSE",
-    "resources": ["assets/tray.ico"],
+    "resources": [
+      "assets/tray.ico",
+      "assets/sounds/opencode/LICENSE",
+      "assets/sounds/opencode/README.md"
+    ],
     "shortDescription": "EcoPaste",
     "targets": ["nsis", "dmg", "app"]
   },

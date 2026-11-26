@@ -325,6 +325,26 @@
           "preview": "Preview sound",
           "title": "Copy Sound"
         },
+        "soundStyle": {
+          "custom": {
+            "choose": "Choose local audio…",
+            "filterName": "Audio files",
+            "pickTitle": "Choose copy sound audio",
+            "replace": "Replace custom audio",
+            "selected": "Custom ({{name}})"
+          },
+          "description": "Choose the sound played after a successful copy. Effects come from the opencode library (MIT). Base support: mp3, wav, aac, m4a; other formats require ffmpeg. Max 5 seconds and 20 MB.",
+          "groups": {
+            "alert": "Alert",
+            "bip-bop": "Bip-bop",
+            "classic": "Classic",
+            "custom": "Custom",
+            "nope": "Nope",
+            "staplebops": "Staplebops",
+            "yup": "Yup"
+          },
+          "title": "Copy Sound Effect"
+        },
         "updateOnReuse": {
           "description": "Refresh use time and usage count when copying or pasting a history record.",
           "title": "Update Record on Reuse"

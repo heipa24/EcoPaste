@@ -336,6 +336,26 @@ export const preferenceTabs: PreferenceTab[] = [
               return settings.clipboard.feedback.copySound;
             },
           },
+          {
+            control: { type: "copySound" },
+            disabledWhen: (settings) => {
+              return !settings.clipboard.feedback.copySound;
+            },
+            id: "copy.soundStyle",
+            keywords: [
+              "sound",
+              "audio",
+              "effect",
+              "opencode",
+              "custom",
+              "音效",
+            ],
+            parentId: "copy.sound",
+            path: ["clipboard", "feedback", "copySoundId"],
+            value: (settings) => {
+              return settings.clipboard.feedback.copySoundId;
+            },
+          },
         ],
       },
       {

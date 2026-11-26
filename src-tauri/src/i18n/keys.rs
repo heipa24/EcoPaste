@@ -27,6 +27,15 @@ pub enum CommandKey {
     ExternalUrlUnsupported,
     PasteAccessibilityDenied,
     PasteTargetUnavailable,
+    CopySoundUnsupportedFormat,
+    CopySoundTooLarge,
+    CopySoundTooLong,
+    CopySoundDecodeFailed,
+    CopySoundAacDecodeFailed,
+    CopySoundFfmpegRequired,
+    CopySoundFfmpegFailed,
+    CopySoundFileMissing,
+    CopySoundPlayFailed,
 }
 
 #[derive(Debug, Clone, Copy)]

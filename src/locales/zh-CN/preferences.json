@@ -325,6 +325,26 @@
           "preview": "试听提示音",
           "title": "复制成功提示音"
         },
+        "soundStyle": {
+          "custom": {
+            "choose": "选择本地音频…",
+            "filterName": "音频文件",
+            "pickTitle": "选择提示音音频",
+            "replace": "更换自定义音频",
+            "selected": "自定义（{{name}}）"
+          },
+          "description": "选择复制成功时播放的音效，音效库来自 opencode（MIT）。基础支持 mp3、wav、aac、m4a；其他格式需要 ffmpeg 转码；时长不超过 5 秒、大小不超过 20 MB。",
+          "groups": {
+            "alert": "Alert",
+            "bip-bop": "Bip-bop",
+            "classic": "经典",
+            "custom": "自定义",
+            "nope": "Nope",
+            "staplebops": "Staplebops",
+            "yup": "Yup"
+          },
+          "title": "提示音音效"
+        },
         "updateOnReuse": {
           "description": "从历史复制或粘贴记录时，刷新使用时间和使用次数。",
           "title": "复用时更新记录"

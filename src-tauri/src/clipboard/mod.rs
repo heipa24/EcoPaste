@@ -30,7 +30,7 @@ pub use ingest::build_item_with_settings;
 pub use page::{load_page, maybe_prewarm};
 pub use payload::{ClipboardPayload, ImagePayload, TextPayload};
 pub use read::ClipboardReader;
-pub use sound::play_copy_sound;
+pub use sound::{import_custom_copy_sound, play_copy_sound};
 pub use source::detect_frontmost;
 pub use storage::{external_thumbnail_key, validate_image_file_name, ImageRef, ImageStore};
 pub use watcher::{init, materialize_source, persist_and_notify, WatcherPause};

@@ -45,6 +45,7 @@ export type PreferenceControl =
     }
   | { type: "segmented"; options: PreferenceOption[] }
   | { type: "select"; options: PreferenceOption[]; mode?: "multiple" }
+  | { type: "copySound" }
   | { type: "clipboardGroupSelect" }
   | {
       type: "sortableTree";

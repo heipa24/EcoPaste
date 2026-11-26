@@ -10,6 +10,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { TAURI_COMMAND } from "@/constants/commands";
+import type { CopySoundId } from "@/constants/copySounds";
 import i18n from "@/i18n";
 import { settingsState } from "@/stores/settings";
 import type {
@@ -1373,10 +1374,22 @@ export const getClipboardPreviewPayload = (itemId: string) => {
 /**
  * 播放一次复制成功提示音，供偏好设置页试听。
  */
-export const playCopySound = () => {
+export const playCopySound = (soundId?: CopySoundId) => {
   return call<void>(
     TAURI_COMMAND.PLAY_COPY_SOUND,
     "commands:labels.playCopySound",
+    { soundId },
+  );
+};
+
+/**
+ * 导入本地音频作为复制成功提示音；Rust 侧负责校验、必要转码与设置更新。
+ */
+export const importCopySound = (path: string) => {
+  return call<Settings>(
+    TAURI_COMMAND.IMPORT_COPY_SOUND,
+    "commands:labels.importCopySound",
+    { path },
   );
 };
 

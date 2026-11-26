@@ -36,6 +36,7 @@ export const TAURI_COMMAND = {
   HIDE_CONTEXT_SUBMENU: "hide_context_submenu",
   HIDE_WINDOW: "hide_window",
   IMPORT_CLIPBOARD_GROUP_SVG: "import_clipboard_group_svg",
+  IMPORT_COPY_SOUND: "import_copy_sound",
   IMPORT_HISTORY_BACKUP: "import_history_backup",
   IMPORT_LEGACY_DATA: "import_legacy_data",
   INSPECT_HISTORY_BACKUP: "inspect_history_backup",
