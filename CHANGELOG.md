@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.1-beta.4](https://github.com/EcoPasteHub/EcoPaste/compare/v1.1.1-beta.3...v1.1.1-beta.4) (2026-11-27)
+
+### ✨ Features
+
+* add multiple copy sounds and custom audio support ([321c856](https://github.com/EcoPasteHub/EcoPaste/commit/321c8563acb99a56889c97ea2768477e7567692c))
+
 ## [1.1.1-beta.3](https://github.com/EcoPasteHub/EcoPaste/compare/v1.1.1-beta.2...v1.1.1-beta.3) (2026-11-25)
 
 ### ✨ Features
